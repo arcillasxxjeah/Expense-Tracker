@@ -77,6 +77,7 @@ textarea{width:100%;font:inherit;font-size:13px;color:var(--text);background:var
     <div style="font-weight:600">History document</div>
     <div class="muted">An Excel file with one sheet per month, plus a summary of whether you stayed within your budget.</div>
     <button class="primary" id="export">Export to Excel</button>
+    <button id="astext" style="width:100%;margin-top:8px">Show as text instead</button>
     <div class="muted" id="exstatus" style="margin-top:8px"></div>
     <textarea id="csvbox" readonly hidden rows="8"></textarea>
   </div>
@@ -251,16 +252,43 @@ textarea{width:100%;font:inherit;font-size:13px;color:var(--text);background:var
     }
     return wb.xlsx.writeBuffer();
   }
+  function showText(msg){var box=$("csvbox");box.hidden=false;box.value=csv();box.focus();box.select();$("exstatus").textContent=msg}
+  function withTimeout(p,ms){return Promise.race([p,new Promise(function(res){setTimeout(function(){res(null)},ms)})])}
+  $("astext").onclick=function(){
+    if(!entries.length){$("exstatus").textContent="Nothing to export yet.";return}
+    showText("Copy this text and paste it into Notes or a spreadsheet app.");
+  };
   $("export").onclick=async function(){
-    var st=$("exstatus"),box=$("csvbox");
+    var st=$("exstatus"),btn=$("export"),MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",name="expenses-by-month.xlsx";
     if(!entries.length){st.textContent="Nothing to export yet.";return}
-    var text=csv(),done=false;
+    if(typeof ExcelJS==="undefined"){showText("The Excel tool didn't load. Check your connection, or copy this text instead.");return}
+    btn.disabled=true;st.textContent="Preparing your file...";$("csvbox").hidden=true;
+    var buf=null,done=false;
+    try{buf=await buildBook()}catch(e){btn.disabled=false;showText("Couldn't build the Excel file. Copy this text instead.");return}
     try{
-      var d=await claude.use("downloads");
-      if(d&&typeof ExcelJS!=="undefined"){await d.save({filename:"expenses-by-month.xlsx",data:await buildBook()});done=true;st.textContent="Saved expenses-by-month.xlsx"}
-      else if(d){await d.save({filename:"expenses-history.csv",data:text});done=true;st.textContent="Saved expenses-history.csv"}
+      var d=null;
+      try{d=await withTimeout(claude.use("downloads"),4000)}catch(e){d=null}
+      if(d){
+        try{await d.save({filename:name,data:buf});done=true;st.textContent="Saved "+name}
+        catch(e){if(e&&e.code==="declined"){btn.disabled=false;st.textContent="Cancelled. Tap Export to Excel to try again.";return}}
+      }
     }catch(e){}
-    if(!done){box.hidden=false;box.value=text;box.focus();box.select();st.textContent="Copy this text and paste it into Notes or a spreadsheet app."}
+    if(!done){
+      try{
+        var file=new File([new Blob([buf],{type:MIME})],name,{type:MIME});
+        if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:"Expenses"});done=true;st.textContent="Choose Save to Files to keep "+name+"."}
+      }catch(e){if(e&&e.name==="AbortError"){btn.disabled=false;st.textContent="Cancelled. Tap Export to Excel to try again.";return}}
+    }
+    if(!done){
+      try{
+        var url=URL.createObjectURL(new Blob([buf],{type:MIME}));
+        var a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+        setTimeout(function(){URL.revokeObjectURL(url)},10000);
+        done=true;st.textContent="Download started. If nothing appears, tap Show as text instead.";
+      }catch(e){}
+    }
+    btn.disabled=false;
+    if(!done)showText("This browser can't save files from here. Open the link in Safari or Chrome, or copy this text instead.");
   };
   sel.onchange=render;
   $("whofilter").onchange=render;
