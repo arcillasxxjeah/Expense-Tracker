@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Expense Tracker</title>
+<meta name="claude:search" content="A personal expense tracker. Log who paid, the amount, what was bought and the date, mark entries as paid, and see automatic totals per month and per person. Amounts are in Philippine pesos, and a monthly budget limit shows a progress bar with what is left or over. Looks like a simple budgeting app or spending log.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--text:#1c1c1a;--muted:#6b6a64;--line:#e4e2db;--accent:#1f6f4a;--accent-text:#fff;--warn:#b4531a;--ok:#1f6f4a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161614;--card:#222220;--text:#f0efe9;--muted:#a3a29a;--line:#363633;--accent:#4cb585;--accent-text:#0d1a13;--warn:#e8915a;--ok:#4cb585}}
+:root[data-theme="dark"]{--bg:#161614;--card:#222220;--text:#f0efe9;--muted:#a3a29a;--line:#363633;--accent:#4cb585;--accent-text:#0d1a13;--warn:#e8915a;--ok:#4cb585}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.4}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input,select{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+.row{display:flex;gap:10px}.row>div{flex:1;min-width:0}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 12px}
+button.primary{width:100%;margin-top:14px;background:var(--accent);color:var(--accent-text);border-color:var(--accent);font-weight:600;padding:12px}
+.total{font-size:32px;font-weight:700;margin:2px 0}
+.muted{color:var(--muted);font-size:14px}
+.split{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:15px}
+.entry{border-top:1px solid var(--line);padding:12px 0}
+.entry:first-child{border-top:0}
+.top{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.actions{display:flex;gap:8px;margin-top:8px}
+.actions button{flex:1;padding:7px}
+.badge{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;border:1px solid var(--warn);color:var(--warn)}
+.badge.paid{border-color:var(--ok);color:var(--ok)}
+.paid-item .what{text-decoration:line-through;opacity:.65}
+.empty{color:var(--muted);text-align:center;padding:16px 0}
+.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:10px 0 6px}
+#barfill{height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .3s}
+#barfill.over{background:var(--warn)}
+.over-text{color:var(--warn);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Expense Tracker</h1>
+
+  <div class="card">
+    <label for="month" style="margin-top:0">Showing</label>
+    <select id="month"></select>
+    <div class="total" id="total">0.00</div>
+    <div class="muted" id="sub"></div>
+    <div id="people"></div>
+    <label for="limit">Monthly budget limit (₱)</label>
+    <div class="row"><div><input id="limit" type="number" inputmode="decimal" step="0.01" min="0" placeholder="e.g. 20000"></div><div style="flex:0 0 auto"><button id="savelimit">Set</button></div></div>
+    <div class="bar"><div id="barfill"></div></div>
+    <div class="muted" id="bstatus"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><label for="who">Who paid</label><input id="who" placeholder="Name" list="names" autocomplete="off"></div>
+      <div><label for="amt">Amount</label><input id="amt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></div>
+    </div>
+    <datalist id="names"></datalist>
+    <label for="what">What I bought</label>
+    <input id="what" placeholder="e.g. Groceries">
+    <label for="date">Date</label>
+    <input id="date" type="date">
+    <button class="primary" id="add">Add expense</button>
+  </div>
+
+  <div class="card" id="list"></div>
+</main>
+<script>
+(function(){
+  var KEY="expense-tracker-v1", entries=[];
+  function load(){try{var r=localStorage.getItem(KEY);entries=r?JSON.parse(r):[];if(!Array.isArray(entries))entries=[]}catch(e){entries=[]}}
+  function save(){try{localStorage.setItem(KEY,JSON.stringify(entries))}catch(e){}}
+  var $=function(id){return document.getElementById(id)};
+  var fmt=function(n){return "₱"+n.toLocaleString("en-PH",{minimumFractionDigits:2,maximumFractionDigits:2})};
+  function today(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+  function monthKey(s){return s.slice(0,7)}
+  function monthLabel(k){var p=k.split("-");return new Date(+p[0],+p[1]-1,1).toLocaleString(undefined,{month:"long",year:"numeric"})}
+  function el(t,c,txt){var e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e}
+
+  var sel=$("month"), current=monthKey(today());
+  var budget=0;try{budget=parseFloat(localStorage.getItem("expense-budget-v1"))||0}catch(e){}
+  function updateBudget(m,total){
+    var fill=$("barfill"),st=$("bstatus");
+    fill.className="";st.className="muted";
+    if(m==="all"){fill.style.width="0%";st.textContent="Pick a month to see budget progress.";return}
+    if(!budget){fill.style.width="0%";st.textContent="No monthly limit set.";return}
+    fill.style.width=Math.min(100,total/budget*100)+"%";
+    if(total>budget){fill.className="over";st.className="over-text";st.textContent=fmt(total-budget)+" over your "+fmt(budget)+" budget"}
+    else{st.textContent=fmt(budget-total)+" left of your "+fmt(budget)+" budget"}
+  }
+  $("savelimit").onclick=function(){
+    var v=parseFloat($("limit").value);budget=v>0?v:0;
+    try{localStorage.setItem("expense-budget-v1",String(budget))}catch(e){}
+    render();
+  };
+
+  function buildMonths(){
+    var keys={};keys[current]=1;entries.forEach(function(e){keys[monthKey(e.date)]=1});
+    var list=Object.keys(keys).sort().reverse(), prev=sel.value||current;
+    sel.textContent="";
+    list.forEach(function(k){var o=el("option",null,monthLabel(k));o.value=k;sel.appendChild(o)});
+    var all=el("option",null,"All time");all.value="all";sel.appendChild(all);
+    sel.value=(prev==="all"||keys[prev])?prev:current;
+  }
+
+  function render(){
+    buildMonths();
+    var m=sel.value;
+    var shown=entries.filter(function(e){return m==="all"||monthKey(e.date)===m}).sort(function(a,b){return b.date.localeCompare(a.date)||b.id-a.id});
+    var total=0,unpaid=0,by={};
+    shown.forEach(function(e){total+=e.amount;if(!e.paid)unpaid+=e.amount;by[e.who]=(by[e.who]||0)+e.amount});
+    $("total").textContent=fmt(total);
+    $("sub").textContent=shown.length+" expense"+(shown.length===1?"":"s")+" · "+fmt(unpaid)+" still unpaid";
+    updateBudget(m,total);
+    var pe=$("people");pe.textContent="";
+    Object.keys(by).sort().forEach(function(n){var r=el("div","split");r.appendChild(el("span",null,n));r.appendChild(el("span",null,fmt(by[n])));pe.appendChild(r)});
+    var dl=$("names");dl.textContent="";
+    var seen={};entries.forEach(function(e){seen[e.who]=1});Object.keys(seen).forEach(function(n){var o=document.createElement("option");o.value=n;dl.appendChild(o)});
+
+    var list=$("list");list.textContent="";
+    if(!shown.length){list.appendChild(el("div","empty","No expenses yet for this period."));return}
+    shown.forEach(function(e){
+      var d=el("div","entry"+(e.paid?" paid-item":""));
+      var top=el("div","top");
+      top.appendChild(el("span","what",e.what));
+      top.appendChild(el("span",null,fmt(e.amount)));
+      d.appendChild(top);
+      var meta=el("div","muted",e.who+" · "+e.date+" ");
+      meta.appendChild(el("span","badge"+(e.paid?" paid":""),e.paid?"Paid":"Unpaid"));
+      d.appendChild(meta);
+      var a=el("div","actions");
+      var pb=el("button",null,e.paid?"Mark as unpaid":"Mark as paid");
+      pb.onclick=function(){e.paid=!e.paid;save();render()};
+      var db=el("button",null,"Delete");
+      db.onclick=function(){
+        if(db.dataset.sure){entries=entries.filter(function(x){return x.id!==e.id});save();render()}
+        else{db.dataset.sure="1";db.textContent="Tap again to delete";setTimeout(function(){db.dataset.sure="";db.textContent="Delete"},3000)}
+      };
+      a.appendChild(pb);a.appendChild(db);d.appendChild(a);list.appendChild(d);
+    });
+  }
+
+  $("add").onclick=function(){
+    var who=$("who").value.trim(),what=$("what").value.trim(),amt=parseFloat($("amt").value),date=$("date").value||today();
+    if(!who||!what||!(amt>0)){alert&&0;$("sub").textContent="Fill in who, what and a valid amount.";return}
+    entries.push({id:Date.now(),who:who,what:what,amount:amt,date:date,paid:false});
+    save();$("what").value="";$("amt").value="";$("date").value=today();
+    sel.value=monthKey(date);render();
+  };
+  sel.onchange=render;
+  $("date").value=today();
+  load();if(budget)$("limit").value=budget;render();
+})();
+</script>
+</body>
+</html>
